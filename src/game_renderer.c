@@ -132,6 +132,20 @@ static bool atlas_pixel_is_set(unsigned int x, unsigned int y)
 	return (dinorunner_atlas_bits[byte_index] & BIT(7 - (x % 8))) != 0;
 }
 
+static bool is_score_digit(enum dinorunner_sprite_e sprite)
+{
+	return sprite >= DINORUNNER_SPRITE_0 && sprite <= DINORUNNER_SPRITE_9;
+}
+
+static int score_digit_display_x(int logical_x)
+{
+	if (logical_x >= 194) {
+		return 78 + logical_x - 194;
+	}
+
+	return 24 + logical_x - 134;
+}
+
 unsigned char game_renderer_clear_canvas(void *user_data)
 {
 	struct game_renderer *renderer = user_data;
@@ -154,18 +168,31 @@ unsigned char game_renderer_draw(enum dinorunner_sprite_e sprite, const struct p
 		return 0;
 	}
 
+	bool score_digit = is_score_digit(sprite);
+	unsigned int sample_step_x = (score_digit || sprite == DINORUNNER_SPRITE_HI) ? 1 : 2;
+	unsigned int sample_step_y = sample_step_x;
+	if (sprite == DINORUNNER_SPRITE_GAMEOVER) {
+		sample_step_y = 1;
+	}
 	int origin_x = pos->x / 2;
 	int origin_y = pos->y / 2;
+	if (score_digit) {
+		origin_x = score_digit_display_x(pos->x);
+	} else if (sprite == DINORUNNER_SPRITE_HI) {
+		origin_x = 0;
+	}
 	if (sprite == DINORUNNER_SPRITE_HORIZON1 || sprite == DINORUNNER_SPRITE_HORIZON2) {
 		origin_y -= (region.height + 1) / 2;
 	}
 
-	for (unsigned int y = 0; y < region.height; y += 2) {
-		for (unsigned int x = 0; x < region.width; x += 2) {
+	for (unsigned int y = 0; y < region.height; y += sample_step_y) {
+		for (unsigned int x = 0; x < region.width; x += sample_step_x) {
 			bool pixel_is_set = false;
 
-			for (unsigned int sub_y = 0; sub_y < 2 && y + sub_y < region.height; sub_y++) {
-				for (unsigned int sub_x = 0; sub_x < 2 && x + sub_x < region.width;
+			for (unsigned int sub_y = 0;
+			     sub_y < sample_step_y && y + sub_y < region.height; sub_y++) {
+				for (unsigned int sub_x = 0;
+				     sub_x < sample_step_x && x + sub_x < region.width;
 				     sub_x++) {
 					pixel_is_set |= atlas_pixel_is_set(region.x + x + sub_x,
 								   region.y + y + sub_y);
@@ -176,13 +203,14 @@ unsigned char game_renderer_draw(enum dinorunner_sprite_e sprite, const struct p
 				continue;
 			}
 			if (opacity < UINT8_MAX &&
-			    ((origin_x + (int)(x / 2) + origin_y + (int)(y / 2)) & 0xff) >= opacity) {
+			    ((origin_x + (int)(x / sample_step_x) + origin_y +
+			      (int)(y / sample_step_y)) & 0xff) >= opacity) {
 				continue;
 			}
 
 			struct cfb_position point = {
-				.x = origin_x + (int)(x / 2),
-				.y = origin_y + (int)(y / 2),
+				.x = origin_x + (int)(x / sample_step_x),
+				.y = origin_y + (int)(y / sample_step_y),
 			};
 			cfb_draw_point(renderer->display, &point);
 		}
