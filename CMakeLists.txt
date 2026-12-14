@@ -17,5 +17,5 @@ set_target_properties(dinorunner_shared PROPERTIES OUTPUT_NAME dinorunner_shared
 target_compile_options(dinorunner_static PRIVATE
 	$<TARGET_PROPERTY:zephyr_interface,INTERFACE_COMPILE_OPTIONS>)
 
-target_sources(app PRIVATE src/main.c)
+target_sources(app PRIVATE src/main.c src/game_renderer.c)
 target_link_libraries(app PRIVATE dinorunner::dinorunner_static)

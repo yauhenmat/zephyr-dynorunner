@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 
 #include <errno.h>
 
@@ -9,84 +9,41 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/sys/util.h>
 
 #include "dinorunner.h"
+#include "game_renderer.h"
 
 LOG_MODULE_REGISTER(dynorunner, LOG_LEVEL_INF);
 
 #define DISPLAY_NODE DT_CHOSEN(zephyr_display)
 #define BUTTON_NODE DT_ALIAS(sw0)
-#define FONT_FIRST_CHAR 32
-#define FONT_LAST_CHAR 'k'
 #define BUTTON_DEBOUNCE_MS 30
+#define GAME_FRAME_INTERVAL_MS 40
 
 static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(BUTTON_NODE, gpios);
 
-static uint8_t display_font[FONT_LAST_CHAR - FONT_FIRST_CHAR + 1][16];
+static struct dinorunner_s game;
+static struct game_renderer renderer;
 
-static const uint8_t display_font_rows[FONT_LAST_CHAR - FONT_FIRST_CHAR + 1][7] = {
-	['A' - FONT_FIRST_CHAR] = {0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11},
-	['D' - FONT_FIRST_CHAR] = {0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e},
-	['E' - FONT_FIRST_CHAR] = {0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f},
-	['I' - FONT_FIRST_CHAR] = {0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1f},
-	['L' - FONT_FIRST_CHAR] = {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f},
-	['N' - FONT_FIRST_CHAR] = {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11},
-	['O' - FONT_FIRST_CHAR] = {0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e},
-	['R' - FONT_FIRST_CHAR] = {0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11},
-	['S' - FONT_FIRST_CHAR] = {0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e},
-	['T' - FONT_FIRST_CHAR] = {0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
-	['U' - FONT_FIRST_CHAR] = {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e},
+static unsigned long game_get_timestamp(void *user_data)
+{
+	(void)user_data;
+	return k_uptime_get_32();
+}
+
+static const struct dinorunner_callbacks_s game_callbacks = {
+	.gettimestamp = game_get_timestamp,
+	.clearcanvas = game_renderer_clear_canvas,
+	.draw = game_renderer_draw,
 };
-
-FONT_ENTRY_DEFINE(dynorunner_font, 8, 16, CFB_FONT_MONO_VPACKED, display_font,
-		  FONT_FIRST_CHAR, FONT_LAST_CHAR);
-
-static void init_display_font(void)
-{
-	for (size_t character = 0; character < ARRAY_SIZE(display_font_rows); character++) {
-		for (size_t row = 0; row < ARRAY_SIZE(display_font_rows[character]); row++) {
-			for (size_t column = 0; column < 5; column++) {
-				if ((display_font_rows[character][row] & BIT(4 - column)) == 0) {
-					continue;
-				}
-
-				const size_t x = column + 1;
-				const size_t y = row * 2 + 1;
-
-				for (size_t duplicate = 0; duplicate < 2; duplicate++) {
-					const size_t pixel_y = y + duplicate;
-
-					display_font[character][x * 2 + pixel_y / 8] |=
-						BIT(pixel_y % 8);
-				}
-			}
-		}
-	}
-}
-
-static int draw_screen(const struct device *display, bool button_pressed)
-{
-	int ret;
-
-	cfb_framebuffer_clear(display, true);
-	ret = cfb_print(display, "DINO RUNNER", 0, 0);
-	if (ret < 0) {
-		return ret;
-	}
-	ret = cfb_print(display, button_pressed ? "START" : "RUN", 0, 24);
-	if (ret < 0) {
-		return ret;
-	}
-
-	return cfb_framebuffer_finalize(display);
-}
 
 int main(void)
 {
 	const struct device *display = DEVICE_DT_GET(DISPLAY_NODE);
+	const struct dimension_s game_dimension = {.width = 256, .height = 128};
 	struct version_s game_version;
 	int64_t candidate_since;
+	int64_t next_frame;
 	bool button_pressed;
 	bool candidate_pressed;
 	int ret;
@@ -128,13 +85,26 @@ int main(void)
 		return ret;
 	}
 
-	init_display_font();
+	renderer.display = display;
+	cfb_framebuffer_clear(display, false);
+
 	if (!dinorunner_getversion(&game_version)) {
 		LOG_ERR("Failed to read Dinorunner engine version");
 		return -EINVAL;
 	}
 	LOG_INF("Dinorunner engine v%u.%u.%u", game_version.major,
 		game_version.minor, game_version.patch);
+	dinorunner_seed((unsigned short)k_uptime_get_32());
+	if (!dinorunner_init(&game, &game_dimension, &game_callbacks, &renderer)) {
+		LOG_ERR("Failed to initialize Dinorunner engine");
+		return -EINVAL;
+	}
+
+	ret = game_renderer_present(&renderer);
+	if (ret < 0) {
+		LOG_ERR("Failed to present initial game frame: %d", ret);
+		return ret;
+	}
 
 	ret = gpio_pin_get_dt(&button);
 	if (ret < 0) {
@@ -144,12 +114,7 @@ int main(void)
 	button_pressed = ret != 0;
 	candidate_pressed = button_pressed;
 	candidate_since = k_uptime_get();
-
-	ret = draw_screen(display, button_pressed);
-	if (ret < 0) {
-		LOG_ERR("Failed to update display: %d", ret);
-		return ret;
-	}
+	next_frame = candidate_since;
 
 	while (true) {
 		ret = gpio_pin_get_dt(&button);
@@ -167,12 +132,25 @@ int main(void)
 		} else if (candidate_pressed != button_pressed &&
 			   now - candidate_since >= BUTTON_DEBOUNCE_MS) {
 			button_pressed = candidate_pressed;
-			LOG_INF("Button %s", button_pressed ? "pressed" : "released");
-			ret = draw_screen(display, button_pressed);
+			if (button_pressed) {
+				dinorunner_onkeyup(&game);
+			} else {
+				dinorunner_onkeynone(&game);
+			}
+		}
+
+		if (now >= next_frame) {
+			if (!dinorunner_update(&game)) {
+				LOG_ERR("Dinorunner update failed");
+				return -EIO;
+			}
+
+			ret = game_renderer_present(&renderer);
 			if (ret < 0) {
-				LOG_ERR("Failed to update display: %d", ret);
+				LOG_ERR("Failed to present game frame: %d", ret);
 				return ret;
 			}
+			next_frame = now + GAME_FRAME_INTERVAL_MS;
 		}
 
 		k_msleep(5);

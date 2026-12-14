@@ -1,1 +1,40 @@
-# zephyr-dynorunner
+# Zephyr Dino Runner
+
+Chrome Dino Runner on the nRF5340 DK with a 128x64 SSD1306 OLED.
+
+## Hardware
+
+- nRF5340 DK application core
+- SSD1306 I2C display at address `0x3c` on the Arduino I2C header
+- On-board `SW0` button; press to jump and release to end the jump
+
+The engine uses a 256x128 logical canvas, rendered at half scale on the OLED.
+Frames are presented at 25 FPS to accommodate full-frame I2C updates.
+
+## Build and Flash
+
+Initialize the pinned game-engine submodule after cloning:
+
+```sh
+git submodule update --init --recursive
+```
+
+Build and flash from this directory:
+
+```sh
+west build -b nrf5340dk/nrf5340/cpuapp -d build .
+west flash -d build
+```
+
+## Sprite Atlas
+
+The renderer uses the upstream sprite atlas, packed into a 1-bit C header.
+Regenerate it after changing the engine version or atlas (requires Pillow):
+
+```sh
+python3 -m pip install Pillow
+python3 tools/generate_sprite_atlas.py
+```
+
+The engine and sprite assets are GPL-3.0 licensed; see the pinned upstream
+repository in `third_party/dinorunner`.
