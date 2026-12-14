@@ -11,6 +11,8 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
+#include "dinorunner.h"
+
 LOG_MODULE_REGISTER(dynorunner, LOG_LEVEL_INF);
 
 #define DISPLAY_NODE DT_CHOSEN(zephyr_display)
@@ -83,6 +85,7 @@ static int draw_screen(const struct device *display, bool button_pressed)
 int main(void)
 {
 	const struct device *display = DEVICE_DT_GET(DISPLAY_NODE);
+	struct version_s game_version;
 	int64_t candidate_since;
 	bool button_pressed;
 	bool candidate_pressed;
@@ -126,6 +129,13 @@ int main(void)
 	}
 
 	init_display_font();
+	if (!dinorunner_getversion(&game_version)) {
+		LOG_ERR("Failed to read Dinorunner engine version");
+		return -EINVAL;
+	}
+	LOG_INF("Dinorunner engine v%u.%u.%u", game_version.major,
+		game_version.minor, game_version.patch);
+
 	ret = gpio_pin_get_dt(&button);
 	if (ret < 0) {
 		LOG_ERR("Failed to read button GPIO: %d", ret);
