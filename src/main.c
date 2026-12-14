@@ -6,6 +6,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/display/cfb.h>
 #include <zephyr/drivers/display.h>
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
@@ -13,8 +14,12 @@
 LOG_MODULE_REGISTER(dynorunner, LOG_LEVEL_INF);
 
 #define DISPLAY_NODE DT_CHOSEN(zephyr_display)
+#define BUTTON_NODE DT_ALIAS(sw0)
 #define FONT_FIRST_CHAR 32
 #define FONT_LAST_CHAR 'k'
+#define BUTTON_DEBOUNCE_MS 30
+
+static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(BUTTON_NODE, gpios);
 
 static uint8_t display_font[FONT_LAST_CHAR - FONT_FIRST_CHAR + 1][16];
 
@@ -58,14 +63,45 @@ static void init_display_font(void)
 	}
 }
 
+static int draw_screen(const struct device *display, bool button_pressed)
+{
+	int ret;
+
+	cfb_framebuffer_clear(display, true);
+	ret = cfb_print(display, "DINO RUNNER", 0, 0);
+	if (ret < 0) {
+		return ret;
+	}
+	ret = cfb_print(display, button_pressed ? "START" : "RUN", 0, 24);
+	if (ret < 0) {
+		return ret;
+	}
+
+	return cfb_framebuffer_finalize(display);
+}
+
 int main(void)
 {
 	const struct device *display = DEVICE_DT_GET(DISPLAY_NODE);
+	int64_t candidate_since;
+	bool button_pressed;
+	bool candidate_pressed;
 	int ret;
 
 	if (!device_is_ready(display)) {
 		LOG_ERR("Display device is not ready");
 		return -ENODEV;
+	}
+
+	if (!gpio_is_ready_dt(&button)) {
+		LOG_ERR("Button GPIO device is not ready");
+		return -ENODEV;
+	}
+
+	ret = gpio_pin_configure_dt(&button, GPIO_INPUT);
+	if (ret < 0) {
+		LOG_ERR("Failed to configure button GPIO: %d", ret);
+		return ret;
 	}
 
 	ret = display_set_pixel_format(display, PIXEL_FORMAT_MONO10);
@@ -90,26 +126,46 @@ int main(void)
 	}
 
 	init_display_font();
-	cfb_framebuffer_clear(display, true);
-	ret = cfb_print(display, "DINO RUNNER", 0, 0);
+	ret = gpio_pin_get_dt(&button);
 	if (ret < 0) {
-		LOG_ERR("Failed to draw title: %d", ret);
+		LOG_ERR("Failed to read button GPIO: %d", ret);
 		return ret;
 	}
-	ret = cfb_print(display, "OLED TEST", 0, 24);
-	if (ret < 0) {
-		LOG_ERR("Failed to draw status: %d", ret);
-		return ret;
-	}
-	ret = cfb_framebuffer_finalize(display);
+	button_pressed = ret != 0;
+	candidate_pressed = button_pressed;
+	candidate_since = k_uptime_get();
+
+	ret = draw_screen(display, button_pressed);
 	if (ret < 0) {
 		LOG_ERR("Failed to update display: %d", ret);
 		return ret;
 	}
 
-	LOG_INF("SSD1306 smoke test complete");
 	while (true) {
-		k_sleep(K_SECONDS(1));
+		ret = gpio_pin_get_dt(&button);
+		if (ret < 0) {
+			LOG_ERR("Failed to read button GPIO: %d", ret);
+			return ret;
+		}
+
+		bool raw_pressed = ret != 0;
+		int64_t now = k_uptime_get();
+
+		if (raw_pressed != candidate_pressed) {
+			candidate_pressed = raw_pressed;
+			candidate_since = now;
+		} else if (candidate_pressed != button_pressed &&
+			   now - candidate_since >= BUTTON_DEBOUNCE_MS) {
+			button_pressed = candidate_pressed;
+			LOG_INF("Button %s", button_pressed ? "pressed" : "released");
+			ret = draw_screen(display, button_pressed);
+			if (ret < 0) {
+				LOG_ERR("Failed to update display: %d", ret);
+				return ret;
+			}
+		}
+
+		k_msleep(5);
 	}
 
 	return 0;
