@@ -178,9 +178,8 @@ unsigned char game_renderer_draw(enum dinorunner_sprite_e sprite, const struct p
 	}
 	int origin_x = pos->x / 2;
 	int logical_y = pos->y;
-	if (sprite == DINORUNNER_SPRITE_PTERODACTYL1 ||
-	    sprite == DINORUNNER_SPRITE_PTERODACTYL2 ||
-	    sprite == DINORUNNER_SPRITE_PTERODACTYL3) {
+	if (sprite >= DINORUNNER_SPRITE_CACTUSLARGE1 &&
+	    sprite <= DINORUNNER_SPRITE_PTERODACTYL3) {
 		logical_y -= DINORUNNER_REFERENCE_HEIGHT - (int)renderer->logical_height;
 	}
 	int origin_y = logical_y / 2;
