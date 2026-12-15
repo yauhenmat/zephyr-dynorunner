@@ -1,6 +1,7 @@
 # Zephyr Dino Runner
 
 Chrome Dino Runner on the nRF5340 DK with a 128x64 SSD1306 OLED.
+The game engine and sprite assets are based on [AKJ7/dinorunner](https://github.com/AKJ7/dinorunner).
 
 ## Hardware
 
@@ -10,6 +11,7 @@ Chrome Dino Runner on the nRF5340 DK with a 128x64 SSD1306 OLED.
 
 The engine uses a 256x128 logical canvas, rendered at half scale on the OLED.
 Frames are presented at 25 FPS to accommodate full-frame I2C updates.
+High scores are persisted in the DK's existing NVS storage partition.
 
 ## Build and Flash
 
