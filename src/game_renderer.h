@@ -8,6 +8,7 @@
 
 struct game_renderer {
 	const struct device *display;
+	unsigned int logical_height;
 	bool inverted;
 };
 

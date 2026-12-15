@@ -10,6 +10,8 @@
 #include "game_renderer.h"
 #include "sprite_atlas_data.h"
 
+#define DINORUNNER_REFERENCE_HEIGHT 150
+
 struct sprite_region {
 	uint16_t x;
 	uint16_t y;
@@ -175,7 +177,13 @@ unsigned char game_renderer_draw(enum dinorunner_sprite_e sprite, const struct p
 		sample_step_y = 1;
 	}
 	int origin_x = pos->x / 2;
-	int origin_y = pos->y / 2;
+	int logical_y = pos->y;
+	if (sprite == DINORUNNER_SPRITE_PTERODACTYL1 ||
+	    sprite == DINORUNNER_SPRITE_PTERODACTYL2 ||
+	    sprite == DINORUNNER_SPRITE_PTERODACTYL3) {
+		logical_y -= DINORUNNER_REFERENCE_HEIGHT - (int)renderer->logical_height;
+	}
+	int origin_y = logical_y / 2;
 	if (score_digit) {
 		origin_x = score_digit_display_x(pos->x);
 	} else if (sprite == DINORUNNER_SPRITE_HI) {

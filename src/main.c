@@ -86,6 +86,7 @@ int main(void)
 	}
 
 	renderer.display = display;
+	renderer.logical_height = game_dimension.height;
 	cfb_framebuffer_clear(display, false);
 
 	if (!dinorunner_getversion(&game_version)) {
