@@ -219,10 +219,17 @@ unsigned char game_renderer_draw(enum dinorunner_sprite_e sprite, const struct p
 	return 1;
 }
 
-int game_renderer_present(const struct game_renderer *renderer)
+int game_renderer_present(struct game_renderer *renderer, bool inverted)
 {
 	if (renderer == NULL || renderer->display == NULL) {
 		return -EINVAL;
+	}
+	if (renderer->inverted != inverted) {
+		int ret = cfb_framebuffer_invert(renderer->display);
+		if (ret < 0) {
+			return ret;
+		}
+		renderer->inverted = inverted;
 	}
 
 	return cfb_framebuffer_finalize(renderer->display);

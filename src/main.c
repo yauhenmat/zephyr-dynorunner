@@ -100,7 +100,7 @@ int main(void)
 		return -EINVAL;
 	}
 
-	ret = game_renderer_present(&renderer);
+	ret = game_renderer_present(&renderer, true);
 	if (ret < 0) {
 		LOG_ERR("Failed to present initial game frame: %d", ret);
 		return ret;
@@ -140,12 +140,18 @@ int main(void)
 		}
 
 		if (now >= next_frame) {
+			unsigned char night_mode;
+
 			if (!dinorunner_update(&game)) {
 				LOG_ERR("Dinorunner update failed");
 				return -EIO;
 			}
+			if (!dinorunner_isinverted(&game, &night_mode)) {
+				LOG_ERR("Failed to read game night-mode state");
+				return -EIO;
+			}
 
-			ret = game_renderer_present(&renderer);
+			ret = game_renderer_present(&renderer, night_mode == 0);
 			if (ret < 0) {
 				LOG_ERR("Failed to present game frame: %d", ret);
 				return ret;
