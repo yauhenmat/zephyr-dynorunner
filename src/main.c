@@ -12,12 +12,14 @@
 #include <zephyr/kvss/nvs.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/storage/flash_map.h>
+#include <zephyr/drivers/pwm.h>
 
 #include "dinorunner.h"
 #include "game_renderer.h"
 
 LOG_MODULE_REGISTER(dynorunner, LOG_LEVEL_INF);
 
+static const struct pwm_dt_spec buzzer_pwm = PWM_DT_SPEC_GET(DT_NODELABEL(buzzer_piezo));
 #define DISPLAY_NODE DT_CHOSEN(zephyr_display)
 #define BUTTON_NODE DT_ALIAS(sw0)
 #define BUTTON_DEBOUNCE_MS 30
@@ -29,10 +31,21 @@ static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(BUTTON_NODE, gpios);
 struct app_context {
 	struct game_renderer renderer;
 	struct nvs_fs nvs;
+	struct k_work_delayable buzzer_off_work;
 };
 
 static struct dinorunner_s game;
 static struct app_context app;
+
+static void buzzer_off_work_handler(struct k_work *work)
+{
+	(void)work;
+	int ret = pwm_set_dt(&buzzer_pwm, buzzer_pwm.period, 0);
+
+	if (ret < 0) {
+		LOG_ERR("Failed to stop buzzer PWM: %d", ret);
+	}
+}
 
 static int init_highscore_storage(struct app_context *context)
 {
@@ -129,10 +142,57 @@ static unsigned char game_write_highscore(unsigned long high_score, void *user_d
 	return 0;
 }
 
+static unsigned char game_play_sound(enum dinorunner_sound_e sound, void *user_data)
+{
+	struct app_context *context = user_data;
+	uint32_t frequency;
+	uint32_t duration_ms;
+	uint32_t period;
+	int ret;
+
+	if (context == NULL) {
+		return 0;
+	}
+
+	switch (sound) {
+	case DINORUNNER_SOUND_BUTTON_PRESS:
+		frequency = 2400;
+		duration_ms = 70;
+		break;
+	case DINORUNNER_SOUND_SCORE:
+		frequency = 3200;
+		duration_ms = 130;
+		break;
+	case DINORUNNER_SOUND_HIT:
+		frequency = 750;
+		duration_ms = 240;
+		break;
+	default:
+		return 0;
+	}
+
+	period = (uint32_t)(NSEC_PER_SEC / frequency);
+	ret = pwm_set_dt(&buzzer_pwm, period, period / 2);
+	if (ret < 0) {
+		LOG_ERR("Failed to play buzzer PWM: %d", ret);
+		return 0;
+	}
+
+	ret = k_work_reschedule(&context->buzzer_off_work, K_MSEC(duration_ms));
+	if (ret < 0) {
+		LOG_ERR("Failed to schedule buzzer stop: %d", ret);
+		pwm_set_dt(&buzzer_pwm, buzzer_pwm.period, 0);
+		return 0;
+	}
+
+	return 1;
+}
+
 static const struct dinorunner_callbacks_s game_callbacks = {
 	.gettimestamp = game_get_timestamp,
 	.clearcanvas = game_clear_canvas,
 	.draw = game_draw,
+	.playsound = game_play_sound,
 	.readhighscore = game_read_highscore,
 	.writehighscore = game_write_highscore,
 };
@@ -161,6 +221,17 @@ int main(void)
 	ret = gpio_pin_configure_dt(&button, GPIO_INPUT);
 	if (ret < 0) {
 		LOG_ERR("Failed to configure button GPIO: %d", ret);
+		return ret;
+	}
+
+	if (!device_is_ready(buzzer_pwm.dev)) {
+		LOG_ERR("Buzzer PWM device is not ready");
+		return -ENODEV;
+	}
+	k_work_init_delayable(&app.buzzer_off_work, buzzer_off_work_handler);
+	ret = pwm_set_dt(&buzzer_pwm, buzzer_pwm.period, 0);
+	if (ret < 0) {
+		LOG_ERR("Failed to initialize buzzer PWM: %d", ret);
 		return ret;
 	}
 

@@ -8,6 +8,7 @@ The game engine and sprite assets are based on [AKJ7/dinorunner](https://github.
 - nRF5340 DK application core
 - SSD1306 I2C display at address `0x3c` on the Arduino I2C header
 - On-board `SW0` button; press to jump and release to end the jump
+- Passive piezo buzzer driven through a BC817-40 transistor from PWM0 on P1.05
 
 The engine uses a 256x128 logical canvas, rendered at half scale on the OLED.
 Frames are presented at 25 FPS to accommodate full-frame I2C updates.
