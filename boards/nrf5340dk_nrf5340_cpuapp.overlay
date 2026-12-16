@@ -1,33 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-&pinctrl {
-	pwm0_buzzer_default: pwm0_buzzer_default {
-		group1 {
-			psels = <NRF_PSEL(PWM_OUT0, 1, 5)>;
-		};
-	};
-
-	pwm0_buzzer_sleep: pwm0_buzzer_sleep {
-		group1 {
-			psels = <NRF_PSEL(PWM_OUT0, 1, 5)>;
-			low-power-enable;
-		};
-	};
-};
-
-&pwm0 {
-	pinctrl-0 = <&pwm0_buzzer_default>;
-	pinctrl-1 = <&pwm0_buzzer_sleep>;
-	pinctrl-names = "default", "sleep";
-};
-
-/ {
-	pwmleds {
-		buzzer_piezo: buzzer_piezo {
-			pwms = <&pwm0 0 PWM_USEC(500) PWM_POLARITY_NORMAL>;
-		};
-	};
-};
 / {
 	chosen {
 		zephyr,display = &ssd1306;

@@ -5,46 +5,54 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/display/cfb.h>
-#include <zephyr/drivers/flash.h>
 #include <zephyr/drivers/display.h>
+#include <zephyr/drivers/flash.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/kvss/nvs.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/storage/flash_map.h>
-#include <zephyr/drivers/pwm.h>
+
+#include <hal/nrf_gpio.h>
+#include <nrfx_pwm.h>
 
 #include "dinorunner.h"
 #include "game_renderer.h"
+#include "sound_samples.h"
 
 LOG_MODULE_REGISTER(dynorunner, LOG_LEVEL_INF);
 
-static const struct pwm_dt_spec buzzer_pwm = PWM_DT_SPEC_GET(DT_NODELABEL(buzzer_piezo));
 #define DISPLAY_NODE DT_CHOSEN(zephyr_display)
 #define BUTTON_NODE DT_ALIAS(sw0)
 #define BUTTON_DEBOUNCE_MS 30
 #define GAME_FRAME_INTERVAL_MS 40
 #define HIGHSCORE_NVS_ID 1
+#define BUZZER_PWM_TOP_VALUE 726
 
 static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(BUTTON_NODE, gpios);
+static nrfx_pwm_t buzzer_pwm = NRFX_PWM_INSTANCE(NRF_PWM0);
 
 struct app_context {
 	struct game_renderer renderer;
 	struct nvs_fs nvs;
-	struct k_work_delayable buzzer_off_work;
+	nrf_pwm_values_common_t sound_buffer[SOUND_MAX_SAMPLE_COUNT];
 };
 
 static struct dinorunner_s game;
 static struct app_context app;
 
-static void buzzer_off_work_handler(struct k_work *work)
+static int init_sound_player(void)
 {
-	(void)work;
-	int ret = pwm_set_dt(&buzzer_pwm, buzzer_pwm.period, 0);
+	nrfx_pwm_config_t config = NRFX_PWM_DEFAULT_CONFIG(
+		NRF_GPIO_PIN_MAP(1, 5), NRF_PWM_PIN_NOT_CONNECTED,
+		NRF_PWM_PIN_NOT_CONNECTED, NRF_PWM_PIN_NOT_CONNECTED);
 
-	if (ret < 0) {
-		LOG_ERR("Failed to stop buzzer PWM: %d", ret);
-	}
+	config.base_clock = NRF_PWM_CLK_16MHz;
+	config.top_value = BUZZER_PWM_TOP_VALUE;
+	config.load_mode = NRF_PWM_LOAD_COMMON;
+	config.step_mode = NRF_PWM_STEP_AUTO;
+
+	return nrfx_pwm_init(&buzzer_pwm, &config, NULL, NULL);
 }
 
 static int init_highscore_storage(struct app_context *context)
@@ -145,10 +153,8 @@ static unsigned char game_write_highscore(unsigned long high_score, void *user_d
 static unsigned char game_play_sound(enum dinorunner_sound_e sound, void *user_data)
 {
 	struct app_context *context = user_data;
-	uint32_t frequency;
-	uint32_t duration_ms;
-	uint32_t period;
-	int ret;
+	const uint8_t *samples;
+	size_t sample_count;
 
 	if (context == NULL) {
 		return 0;
@@ -156,34 +162,38 @@ static unsigned char game_play_sound(enum dinorunner_sound_e sound, void *user_d
 
 	switch (sound) {
 	case DINORUNNER_SOUND_BUTTON_PRESS:
-		frequency = 2400;
-		duration_ms = 70;
+		samples = sound_jump_samples;
+		sample_count = SOUND_JUMP_SAMPLE_COUNT;
 		break;
 	case DINORUNNER_SOUND_SCORE:
-		frequency = 3200;
-		duration_ms = 130;
+		samples = sound_score_samples;
+		sample_count = SOUND_SCORE_SAMPLE_COUNT;
 		break;
 	case DINORUNNER_SOUND_HIT:
-		frequency = 750;
-		duration_ms = 240;
+		samples = sound_hit_samples;
+		sample_count = SOUND_HIT_SAMPLE_COUNT;
 		break;
 	default:
 		return 0;
 	}
 
-	period = (uint32_t)(NSEC_PER_SEC / frequency);
-	ret = pwm_set_dt(&buzzer_pwm, period, period / 2);
-	if (ret < 0) {
-		LOG_ERR("Failed to play buzzer PWM: %d", ret);
+	if (sample_count > ARRAY_SIZE(context->sound_buffer) || sample_count > UINT16_MAX) {
 		return 0;
 	}
 
-	ret = k_work_reschedule(&context->buzzer_off_work, K_MSEC(duration_ms));
-	if (ret < 0) {
-		LOG_ERR("Failed to schedule buzzer stop: %d", ret);
-		pwm_set_dt(&buzzer_pwm, buzzer_pwm.period, 0);
-		return 0;
+	(void)nrfx_pwm_stop(&buzzer_pwm, true);
+	for (size_t index = 0; index < sample_count; index++) {
+		context->sound_buffer[index] =
+			(uint16_t)((uint32_t)samples[index] * BUZZER_PWM_TOP_VALUE / UINT8_MAX);
 	}
+
+	nrf_pwm_sequence_t sequence = {
+		.values.p_common = context->sound_buffer,
+		.length = (uint16_t)sample_count,
+		.repeats = 0,
+		.end_delay = 0,
+	};
+	nrfx_pwm_simple_playback(&buzzer_pwm, &sequence, 1, NRFX_PWM_FLAG_STOP);
 
 	return 1;
 }
@@ -224,14 +234,9 @@ int main(void)
 		return ret;
 	}
 
-	if (!device_is_ready(buzzer_pwm.dev)) {
-		LOG_ERR("Buzzer PWM device is not ready");
-		return -ENODEV;
-	}
-	k_work_init_delayable(&app.buzzer_off_work, buzzer_off_work_handler);
-	ret = pwm_set_dt(&buzzer_pwm, buzzer_pwm.period, 0);
+	ret = init_sound_player();
 	if (ret < 0) {
-		LOG_ERR("Failed to initialize buzzer PWM: %d", ret);
+		LOG_ERR("Failed to initialize nrfx PWM: %d", ret);
 		return ret;
 	}
 

@@ -39,5 +39,12 @@ python3 -m pip install Pillow
 python3 tools/generate_sprite_atlas.py
 ```
 
+Sound effects are downsampled from the upstream demo WAV files for PWM playback.
+Regenerate their sample header with:
+
+```sh
+python3 tools/generate_sound_samples.py
+```
+
 The engine and sprite assets are GPL-3.0 licensed; see the pinned upstream
 repository in `third_party/dinorunner`.
